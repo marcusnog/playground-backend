@@ -24,6 +24,8 @@ lancamentosRoutes.put(
   '/:id',
   authenticateToken,
   requirePermission('lancamento'),
+  // Editar valor, horário ou brinquedo muda o que será cobrado
+  requirePermission('autorizarCancelamentosEDescontos'),
   lancamentosController.update
 )
 lancamentosRoutes.post(

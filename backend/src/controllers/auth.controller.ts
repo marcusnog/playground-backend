@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import { AppError } from '../middleware/errorHandler'
 import { AuthRequest } from '../middleware/auth'
+import { emitirAutorizacao } from '../lib/autorizacaoSupervisor'
 import { autenticarCredenciais } from '../lib/credenciais'
 import { toUsuarioSessao, UsuarioSessao } from '../lib/usuarioSessao'
 
@@ -14,6 +15,19 @@ const loginSchema = z.object({
 const validarSchema = z.object({
   apelido: z.string().trim().min(1, 'Apelido é obrigatório').max(100),
   password: z.string().min(1, 'Senha é obrigatória').max(200),
+})
+
+const validarDescontoSchema = validarSchema.extend({
+  autorizar: z
+    .discriminatedUnion('acao', [
+      z.object({ acao: z.literal('cancelar'), lancamentoIds: z.array(z.string().uuid()).min(1).max(200) }),
+      z.object({
+        acao: z.literal('desconto'),
+        lancamentoIds: z.array(z.string().uuid()).length(1),
+        valorMinimo: z.number().min(0),
+      }),
+    ])
+    .optional(),
 })
 
 function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
@@ -57,15 +71,23 @@ export const authController = {
     res.json(toUserResponse(req.user))
   },
 
-  async validarDesconto(req: Request, res: Response) {
-    const { apelido, password } = parseBody(validarSchema, req.body)
+  async validarDesconto(req: AuthRequest, res: Response) {
+    if (!req.user) {
+      throw new AppError(401, 'Usuário não autenticado')
+    }
+    const { apelido, password, autorizar } = parseBody(validarDescontoSchema, req.body)
     const usuario = await autenticarCredenciais(apelido, password)
 
     if (!usuario.autorizarCancelamentosEDescontos) {
       throw new AppError(403, 'Este usuário não tem permissão para autorizar cancelamentos e descontos')
     }
 
-    res.json({ ok: true })
+    res.json({
+      ok: true,
+      ...(autorizar && {
+        autorizacao: emitirAutorizacao({ ...autorizar, operadorId: req.user.id, supervisorId: usuario.id }),
+      }),
+    })
   },
 
   async validarAdmin(req: Request, res: Response) {

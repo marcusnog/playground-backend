@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { prisma } from '../lib/prisma'
 import { AppError } from '../middleware/errorHandler'
 import { AuthRequest } from '../middleware/auth'
+import { exigirAutorizacao } from '../lib/autorizacaoSupervisor'
+import { calcularValorMinimoSemDesconto } from '../lib/precoLancamento'
 import { getSessionReference, resolveCaixaAbertura } from '../lib/caixaAbertura'
 
 const normalizeString = (value: unknown) => {
@@ -32,6 +34,35 @@ const lancamentoCreateSchema = z.object({
   valorCalculado: z.number().min(0, 'Valor invalido').max(99999.99),
   dataHora: z.string().optional(),
 })
+
+const valorPagamentoSchema = z.object({
+  valorCalculado: z.number().min(0).optional(),
+  valorDesconto: z.number().min(0).optional(),
+  valorRecebido: z.number().min(0).optional(),
+})
+
+const isFormaCortesia = (forma?: { descricao: string } | null) =>
+  !!forma?.descricao.toLowerCase().includes('cortesia')
+
+/** Exige autorização de supervisor quando há desconto ou cobrança abaixo do valor devido. */
+async function validarValorCobrado(
+  req: AuthRequest,
+  lancamento: Prisma.LancamentoGetPayload<{ include: { brinquedo: true } }>,
+  valorCalculado: number | undefined,
+  valorDesconto: number | undefined
+) {
+  const valor = valorCalculado ?? lancamento.valorCalculado
+  const parametros = await prisma.parametros.findUnique({ where: { id: 'global' } })
+  const minimo = calcularValorMinimoSemDesconto(lancamento, parametros, lancamento.brinquedo)
+  if ((valorDesconto ?? 0) > 0 || valor < minimo - 0.01) {
+    exigirAutorizacao(req.body.autorizacao, {
+      operadorId: req.user?.id,
+      acao: 'desconto',
+      lancamentoId: lancamento.id,
+      valor,
+    })
+  }
+}
 
 async function resolveSessionForLancamento(
   req: AuthRequest,
@@ -226,17 +257,20 @@ export const lancamentosController = {
 
   async pagar(req: AuthRequest, res: Response): Promise<void> {
     const { id } = req.params
-    const { formaPagamentoId, valorCalculado, valorDesconto, valorRecebido, codigoCortesia, pagamentos } = req.body as {
+    const valores = valorPagamentoSchema.safeParse(req.body)
+    if (!valores.success) {
+      throw new AppError(400, 'Valor de pagamento invalido')
+    }
+    const { valorCalculado, valorDesconto, valorRecebido } = valores.data
+    const { formaPagamentoId, codigoCortesia, pagamentos } = req.body as {
       formaPagamentoId?: string
-      valorCalculado?: number
-      valorDesconto?: number
-      valorRecebido?: number
       codigoCortesia?: string
       pagamentos?: Array<{ formaPagamentoId: string; valor: number }>
     }
 
     const lancamento = await prisma.lancamento.findUnique({
       where: { id },
+      include: { brinquedo: true },
     })
 
     if (!lancamento) {
@@ -277,6 +311,11 @@ export const lancamentosController = {
       if (formas.length !== new Set(limpos.map((p) => p.formaPagamentoId)).size) {
         throw new AppError(400, 'Uma ou mais formas de pagamento nao foram encontradas')
       }
+
+      if (formas.some(isFormaCortesia)) {
+        throw new AppError(400, 'Cortesia exige um codigo e nao pode ser combinada com outras formas')
+      }
+      await validarValorCobrado(req, lancamento, valorCalculado, valorDesconto)
 
       const pagamentosJson = JSON.stringify(
         limpos.map((p) => ({ formaPagamentoId: p.formaPagamentoId, descricao: map.get(p.formaPagamentoId) || p.formaPagamentoId, valor: p.valor }))
@@ -320,7 +359,7 @@ export const lancamentosController = {
     const formaPag = await prisma.formaPagamento.findUnique({
       where: { id: formaPagamentoId },
     })
-    const isCortesia = formaPag?.descricao?.toLowerCase().includes('cortesia')
+    const isCortesia = isFormaCortesia(formaPag)
 
     if (isCortesia) {
       const codigo = String(codigoCortesia || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -338,6 +377,8 @@ export const lancamentosController = {
         where: { id: cortesia.id },
         data: { usado: true, lancamentoId: id },
       })
+    } else {
+      await validarValorCobrado(req, lancamento, valorCalculado, valorDesconto)
     }
 
     const updateData: { status: string; formaPagamentoId: string; valorCalculado?: number; valorDesconto?: number; caixaAberturaId: string } = {
@@ -400,6 +441,9 @@ export const lancamentosController = {
     if (formasDb.length !== formaIds.length) {
       throw new AppError(400, 'Uma ou mais formas de pagamento nao foram encontradas')
     }
+    if (formasDb.some(isFormaCortesia)) {
+      throw new AppError(400, 'Cortesia exige um codigo. Pague esse lancamento individualmente.')
+    }
     const formaMap = new Map(formasDb.map((f) => [f.id, f.descricao]))
     const lancamentos = await prisma.lancamento.findMany({
       where: { id: { in: ids as string[] } },
@@ -412,6 +456,11 @@ export const lancamentosController = {
     const naoAbertos = lancamentos.filter((l) => l.status !== 'aberto')
     if (naoAbertos.length > 0) {
       throw new AppError(400, `Os seguintes lancamentos nao estao abertos: ${naoAbertos.map((l) => l.id).join(', ')}`)
+    }
+
+    const totalDevido = lancamentos.reduce((acc, l) => acc + l.valorCalculado, 0)
+    if (Math.abs(totalDevido - valorTotal) > 0.01) {
+      throw new AppError(400, `O valor total (R$ ${valorTotal.toFixed(2)}) nao confere com a soma dos lancamentos (R$ ${totalDevido.toFixed(2)})`)
     }
 
     const resolvedCaixaAberturaId = await resolveSessionForLancamento(
@@ -461,6 +510,12 @@ export const lancamentosController = {
     if (lancamento.status !== 'aberto') {
       throw new AppError(400, 'Apenas lancamentos abertos podem ser cancelados')
     }
+
+    exigirAutorizacao(req.body?.autorizacao, {
+      operadorId: req.user?.id,
+      acao: 'cancelar',
+      lancamentoId: id,
+    })
 
     const caixaAberturaId = await resolveSessionForLancamento(
       req,
