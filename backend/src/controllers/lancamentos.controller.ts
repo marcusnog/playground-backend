@@ -41,6 +41,11 @@ const valorPagamentoSchema = z.object({
   valorRecebido: z.number().min(0).optional(),
 })
 
+// `valores` ausente = frontend antigo, que cobra o valor registrado na criacao
+const valoresLoteSchema = z
+  .array(z.object({ id: z.string(), valor: z.number().min(0) }))
+  .optional()
+
 const isFormaCortesia = (forma?: { descricao: string } | null) =>
   !!forma?.descricao.toLowerCase().includes('cortesia')
 
@@ -445,8 +450,13 @@ export const lancamentosController = {
       throw new AppError(400, 'Cortesia exige um codigo. Pague esse lancamento individualmente.')
     }
     const formaMap = new Map(formasDb.map((f) => [f.id, f.descricao]))
+    const valores = valoresLoteSchema.safeParse(req.body.valores)
+    if (!valores.success) {
+      throw new AppError(400, 'Valores dos lancamentos invalidos')
+    }
     const lancamentos = await prisma.lancamento.findMany({
       where: { id: { in: ids as string[] } },
+      include: { brinquedo: true },
     })
 
     if (lancamentos.length !== ids.length) {
@@ -458,7 +468,29 @@ export const lancamentosController = {
       throw new AppError(400, `Os seguintes lancamentos nao estao abertos: ${naoAbertos.map((l) => l.id).join(', ')}`)
     }
 
-    const totalDevido = lancamentos.reduce((acc, l) => acc + l.valorCalculado, 0)
+    const valorPorId = new Map(valores.data?.map((v) => [v.id, v.valor]))
+    const itens = lancamentos.map((lancamento) => {
+      const valor = valores.data ? valorPorId.get(lancamento.id) : lancamento.valorCalculado
+      if (valor === undefined) {
+        throw new AppError(400, 'Informe o valor de todos os lancamentos')
+      }
+      return { lancamento, valor }
+    })
+
+    const parametros = await prisma.parametros.findUnique({ where: { id: 'global' } })
+    const abaixoDoDevido = itens.filter(
+      ({ lancamento, valor }) =>
+        valor < calcularValorMinimoSemDesconto(lancamento, parametros, lancamento.brinquedo) - 0.01
+    )
+    if (abaixoDoDevido.length > 0) {
+      const nomes = abaixoDoDevido.map(({ lancamento }) => lancamento.nomeCrianca).join(', ')
+      throw new AppError(
+        400,
+        `Valor abaixo do devido, considerando o tempo excedente: ${nomes}. Recarregue a página ou pague individualmente.`
+      )
+    }
+
+    const totalDevido = itens.reduce((acc, item) => acc + item.valor, 0)
     if (Math.abs(totalDevido - valorTotal) > 0.01) {
       throw new AppError(400, `O valor total (R$ ${valorTotal.toFixed(2)}) nao confere com a soma dos lancamentos (R$ ${totalDevido.toFixed(2)})`)
     }
@@ -470,9 +502,9 @@ export const lancamentosController = {
     )
 
     const updated = await prisma.$transaction(
-      lancamentos.map((lancamento) => {
-        // Distribui o pagamento proporcionalmente pelo valorCalculado de cada lancamento
-        const proporcao = valorTotal > 0 ? lancamento.valorCalculado / valorTotal : 1 / lancamentos.length
+      itens.map(({ lancamento, valor }) => {
+        // Distribui o pagamento proporcionalmente pelo valor de cada lancamento
+        const proporcao = valorTotal > 0 ? valor / valorTotal : 1 / itens.length
         const pagamentosJsonProporcional = JSON.stringify(
           linhas.map((p) => ({
             formaPagamentoId: p.formaPagamentoId,
@@ -485,7 +517,7 @@ export const lancamentosController = {
           data: {
             status: 'pago',
             pagamentosJson: pagamentosJsonProporcional,
-            valorCalculado: lancamento.valorCalculado,
+            valorCalculado: valor,
             caixaAberturaId: resolvedCaixaAberturaId,
           },
           include: { brinquedo: true, cliente: true, formaPagamento: true },
