@@ -177,7 +177,7 @@ Authorization: Bearer <token>
 
 Após executar o seed, você pode fazer login com:
 - **Apelido:** `admin`
-- **Senha:** `admin`
+- **Senha:** `admin` (apenas em desenvolvimento; em produção, defina `ADMIN_PASSWORD`)
 
 ⚠️ **IMPORTANTE:** Altere a senha do admin em produção!
 

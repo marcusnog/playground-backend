@@ -7,7 +7,7 @@ Este documento explica como criar e gerenciar o usuário master do sistema.
 O seed do banco de dados cria automaticamente um usuário master com todas as permissões:
 
 - **Apelido**: `master`
-- **Senha padrão**: `master123` (ou definida via `MASTER_PASSWORD`)
+- **Senha padrão**: `master123` (apenas em desenvolvimento; em produção, `MASTER_PASSWORD` é obrigatória)
 - **Permissões**: Todas as permissões habilitadas
 
 ## 📝 Como Criar/Atualizar o Usuário Master
@@ -96,7 +96,7 @@ MASTER_PASSWORD=sua-senha-super-segura
 ADMIN_PASSWORD=senha-admin
 ```
 
-O seed usará essas variáveis se estiverem configuradas.
+O seed usa essas variáveis para criar os usuários ou para substituir a senha padrão. Uma senha já alterada nunca é sobrescrita.
 
 ## 🔒 Segurança
 

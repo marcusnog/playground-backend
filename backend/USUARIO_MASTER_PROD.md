@@ -4,12 +4,12 @@ Este documento explica como o usuário master é configurado automaticamente em 
 
 ## 🔐 Usuário Master Automático
 
-O sistema **cria automaticamente** um usuário master toda vez que o servidor inicia em produção.
+O sistema **cria automaticamente** o usuário master, se ele ainda não existir, quando o servidor inicia em produção.
 
 ### Credenciais Padrão
 
 - **Apelido**: `master`
-- **Senha padrão**: `master123` (ou definida via `MASTER_PASSWORD`)
+- **Senha**: definida via `MASTER_PASSWORD` (obrigatória em produção para criar o usuário)
 - **Permissões**: Todas as permissões habilitadas
 
 ## 🚀 Como Funciona
@@ -22,13 +22,14 @@ O Dockerfile executa automaticamente:
 2. **Seed**: `npx tsx prisma/seed.ts` (cria/atualiza usuário master)
 3. **Servidor**: `node dist/server.js`
 
-Isso garante que **sempre** haverá um usuário master disponível após cada deploy.
+Com `MASTER_PASSWORD` definida, haverá um usuário master disponível após o deploy.
 
 ### Comportamento do Seed
 
 O seed usa `upsert`, o que significa:
 - ✅ Se o usuário master **não existe**: cria um novo
-- ✅ Se o usuário master **já existe**: atualiza para garantir todas as permissões
+- ✅ Se o usuário master **já existe**: atualiza as permissões e **mantém a senha atual**
+- ✅ Se a senha ainda for a padrão (`master123`) e `MASTER_PASSWORD` estiver definida: substitui pela senha da variável
 - ✅ **Sempre** garante que o master tenha todas as permissões habilitadas
 
 ## 🔧 Configuração Personalizada
@@ -41,7 +42,7 @@ Você pode definir uma senha personalizada via variável de ambiente no Render:
 MASTER_PASSWORD=sua-senha-super-segura-aqui
 ```
 
-**Importante**: Se não definir `MASTER_PASSWORD`, a senha padrão será `master123`.
+**Importante**: a variável só vale na criação do usuário ou para substituir a senha padrão. Depois disso, troque a senha pela tela de usuários. O mesmo vale para o usuário `admin` e `ADMIN_PASSWORD`.
 
 ### Alterar Apelido
 
@@ -55,7 +56,7 @@ Por padrão, o apelido é `master`. Para alterar, você precisaria modificar o `
 # Via API
 curl -X POST https://seu-backend.onrender.com/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"master","password":"master123"}'
+  -d '{"username":"master","password":"SUA_SENHA"}'
 ```
 
 ### Via Frontend
@@ -63,7 +64,7 @@ curl -X POST https://seu-backend.onrender.com/api/auth/login \
 1. Acesse a página de login
 2. Use:
    - **Usuário**: `master`
-   - **Senha**: `master123` (ou a senha definida em `MASTER_PASSWORD`)
+   - **Senha**: a senha definida em `MASTER_PASSWORD`
 
 ## 🔒 Segurança
 
@@ -103,14 +104,10 @@ curl -X POST https://seu-backend.onrender.com/api/auth/login \
 
 ### Senha não funciona
 
-**Causa**: Senha foi alterada ou `MASTER_PASSWORD` está configurada diferente.
+**Causa**: a senha foi alterada depois da criação do usuário (mudar `MASTER_PASSWORD` não altera uma senha já trocada).
 
 **Solução**:
-1. Verifique a variável `MASTER_PASSWORD` no Render
-2. Ou recrie o usuário via Shell:
-   ```bash
-   npm run create:master master nova-senha "Usuário Master"
-   ```
+defina `MASTER_PASSWORD` com a nova senha e `SEED_RESET_PASSWORDS=true`, reinicie o servidor e **remova `SEED_RESET_PASSWORDS`** depois de entrar. Enquanto ela estiver ativa, a senha é redefinida a cada início. `ADMIN_PASSWORD`, se definida, também é reaplicada.
 
 ### Permissões não funcionam
 

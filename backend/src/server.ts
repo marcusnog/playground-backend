@@ -14,6 +14,7 @@ import { lancamentosRoutes } from './routes/lancamentos.routes'
 import { estacionamentosRoutes } from './routes/estacionamentos.routes'
 import { cortesiasRoutes } from './routes/cortesias.routes'
 import { aiRoutes } from './routes/ai.routes'
+import { authenticateToken } from './middleware/auth'
 import { errorHandler } from './middleware/errorHandler'
 import { logger } from './lib/logger'
 import { validateEnv } from './lib/env'
@@ -46,9 +47,15 @@ app.use(helmet({
 }))
 
 // CORS configuration
+// Tolera espaços e barra final em cada origem (o navegador envia a origem sem barra)
+const corsOrigins = (process.env.CORS_ORIGIN ?? '')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean)
+
 const corsOptions: cors.CorsOptions = {
-  origin: process.env.CORS_ORIGIN 
-    ? process.env.CORS_ORIGIN.split(',')
+  origin: corsOrigins.length > 0
+    ? corsOrigins
     : NODE_ENV === 'production'
     ? false // Reject all in production if not configured
     : true, // Allow all in development
@@ -92,7 +99,7 @@ app.use('/api/usuarios', usuariosRoutes)
 app.use('/api/lancamentos', lancamentosRoutes)
 app.use('/api/estacionamentos', estacionamentosRoutes)
 app.use('/api/cortesias', cortesiasRoutes)
-app.use('/api/ai', aiRoutes)
+app.use('/api/ai', authenticateToken, aiRoutes)
 
 // 404 handler
 app.use((req: express.Request, res: express.Response) => {
