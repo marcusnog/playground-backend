@@ -40,6 +40,7 @@ estacionamentosRoutes.post(
   '/lancamentos/:id/cancelar',
   authenticateToken,
   requirePermission('estacionamentoLancamento'),
+  requirePermission('autorizarCancelamentosEDescontos'),
   estacionamentosController.cancelarLancamento
 )
 

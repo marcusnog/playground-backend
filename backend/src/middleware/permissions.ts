@@ -52,16 +52,18 @@ function checkPermission(permissoes: NonNullable<AuthRequest['user']>['permissoe
   return false
 }
 
-export function requirePermission(permission: PermissionKey) {
+/** Libera o acesso se o usuário tiver ao menos uma das permissões informadas. */
+export function requirePermission(...permissions: PermissionKey[]) {
   return (req: AuthRequest, _res: Response, next: NextFunction) => {
     if (!req.user) {
       throw new AppError(401, 'Usuário não autenticado')
     }
 
-    const hasPermission = checkPermission(req.user.permissoes, permission)
+    const { permissoes } = req.user
+    const hasPermission = permissions.some((permission) => checkPermission(permissoes, permission))
 
     if (!hasPermission) {
-      throw new AppError(403, `Permissão negada: ${permission}`)
+      throw new AppError(403, `Permissão negada: ${permissions.join(' ou ')}`)
     }
 
     next()

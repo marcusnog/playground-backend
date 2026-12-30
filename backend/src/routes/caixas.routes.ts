@@ -5,12 +5,19 @@ import { requirePermission } from '../middleware/permissions'
 
 export const caixasRoutes = Router()
 
+// Mesmo critério do menu "Cadastro de Caixas" no frontend
+const requireCadastroCaixas = requirePermission(
+  'parametrosEmpresa',
+  'parametrosFormasPagamento',
+  'parametrosBrinquedos'
+)
+
 caixasRoutes.get('/', authenticateToken, caixasController.list)
 caixasRoutes.get('/aberto', authenticateToken, caixasController.getAberto)
 caixasRoutes.get('/:id', authenticateToken, caixasController.getById)
-caixasRoutes.post('/', authenticateToken, caixasController.create)
-caixasRoutes.put('/:id', authenticateToken, caixasController.update)
-caixasRoutes.delete('/:id', authenticateToken, caixasController.delete)
+caixasRoutes.post('/', authenticateToken, requireCadastroCaixas, caixasController.create)
+caixasRoutes.put('/:id', authenticateToken, requireCadastroCaixas, caixasController.update)
+caixasRoutes.delete('/:id', authenticateToken, requireCadastroCaixas, caixasController.delete)
 caixasRoutes.post(
   '/abertura',
   authenticateToken,
